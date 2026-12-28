@@ -199,11 +199,11 @@ def build_ui():
 
     # install dependencies
     print("Installing dependencies...")
-    os.system("pnpm install")
+    subprocess.run("pnpm install", shell=True, check=True)
 
     # build the UI
     print("Building UI...")
-    os.system("pnpm run build")
+    subprocess.run("pnpm run build:extension", shell=True, check=True)
 
 root_dir = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 target_file = os.path.join(root_dir, "src", "gen", "files.cpp")

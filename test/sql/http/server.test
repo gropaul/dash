@@ -21,9 +21,21 @@ SELECT status, body FROM dash_http('GET', 'http://127.0.0.1:39001/api/dash-dir')
 ----
 200	<REGEX>:.*\.duckdb.*extension_data.*dash
 
+# The absolute path relative file names resolve against.
+query II
+SELECT status, body FROM dash_http('GET', 'http://127.0.0.1:39001/api/fs/cwd');
+----
+200	<REGEX>:(/|[A-Za-z]:).+
+
 # The catch-all GET serves the bundled UI.
 query II
 SELECT status, headers['Content-Type'] FROM dash_http('GET', 'http://127.0.0.1:39001/');
+----
+200	text/html
+
+# The UI's own routes open it too, also for a file of the workspace.
+query II
+SELECT status, headers['Content-Type'] FROM dash_http('GET', 'http://127.0.0.1:39001/projects/abc/workspace/Sales/Q3.md');
 ----
 200	text/html
 

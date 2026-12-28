@@ -1,0 +1,111 @@
+# name: test/sql/query_result_session.test
+# description: query_result resolves names like the calling session, and hands USE and SET back to it
+# group: [sql]
+
+require dash
+
+statement ok
+ATTACH '__TEST_DIR__/qr_session.duckdb' AS qr_extra;
+
+statement ok
+CREATE TABLE qr_extra.main.t AS SELECT range::INTEGER AS i FROM range(100);
+
+# A decoy with the same name in the default database.
+statement ok
+CREATE TABLE memory.main.t AS SELECT -1 AS i;
+
+# The session's USE applies inside.
+statement ok
+USE qr_extra;
+
+query I
+SELECT count(*) FROM query_result('SELECT * FROM t');
+----
+100
+
+# Also when a statement changes data, which runs on a connection of its own.
+query I
+FROM query_result('CREATE TABLE u AS SELECT 1 AS j; SELECT count(*) FROM t');
+----
+100
+
+query I
+SELECT j FROM qr_extra.main.u;
+----
+1
+
+statement ok
+USE memory.main;
+
+# A USE inside applies to the last SELECT and carries over into the session.
+query I
+SELECT count(*) FROM query_result('USE qr_extra; SELECT * FROM t');
+----
+100
+
+query I
+SELECT current_database();
+----
+qr_extra
+
+statement ok
+USE memory.main;
+
+query I
+FROM query_result('USE qr_extra; CREATE TABLE v AS SELECT 7 AS x; SELECT x FROM v');
+----
+7
+
+query I
+SELECT current_database();
+----
+qr_extra
+
+statement ok
+USE memory.main;
+
+# A USE that fails leaves the session where it was.
+statement error
+FROM query_result('USE qr_no_such_db; SELECT 1');
+----
+<REGEX>:^Catalog Error:.*qr_no_such_db.*
+
+query I
+SELECT current_database();
+----
+memory
+
+# The last SELECT stays a subquery, so filters reach the scan.
+query II
+EXPLAIN SELECT * FROM query_result('USE qr_extra; SELECT * FROM t') WHERE i = 7;
+----
+physical_plan	<REGEX>:.*Seq Scan.*Table: qr_extra.main.t.*Filters: i = 7.*
+
+statement ok
+USE memory.main;
+
+# Variables go both ways.
+query I
+FROM query_result('SET VARIABLE qr_v = 5; SELECT getvariable(''qr_v'')');
+----
+5
+
+query I
+FROM query_result('CREATE TABLE qr_vt AS SELECT getvariable(''qr_v'') AS v; SELECT v FROM qr_vt');
+----
+5
+
+# A schema selected without its database.
+statement ok
+CREATE SCHEMA bare;
+
+statement ok
+CREATE TABLE bare.b AS SELECT 5 AS x;
+
+statement ok
+USE bare;
+
+query I
+FROM query_result('SELECT 1; SELECT x FROM b');
+----
+5

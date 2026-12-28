@@ -1,11 +1,14 @@
 #pragma once
 
 #include "duckdb/main/client_context.hpp"
+#include "duckdb/common/allocator.hpp"
 #include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/connection.hpp"
 #include "execution_request.hpp"
+#include "file_operation_request.hpp"
 #include "files.hpp"
 #include "http_error_data.hpp"
+#include "large_stack_thread_pool.hpp"
 #include "result.hpp"
 #include "setup.hpp"
 #include "table_functions_bind_data.hpp"
@@ -53,11 +56,29 @@ static void openURL(const std::string& url) {
 class DashHttpServer {
 public:
 	DashHttpServer() {
-		server.Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
-		server.Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
-		server.Post("/api/write-file", [this](const Request &req, Response &res) { WriteFile(req, res); });
+		// Statics are destroyed in reverse order: the allocator must outlive the TEMP tables of the session connection.
+		Allocator::DefaultAllocator();
+		server.new_task_queue = [] { return new LargeStackThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT); };
+		server.set_pre_routing_handler([this](const Request &req, Response &res) {
+			return RefuseForeignHost(req, res) ? Server::HandlerResponse::Handled : Server::HandlerResponse::Unhandled;
+		});
+		Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
+		Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
+		Post("/api/fs/read",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::READ, req, res); });
+		Post("/api/fs/write", [this](const Request &req, Response &res) { WriteFile(req, res); });
+		Post("/api/fs/move",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MOVE, req, res); });
+		Post("/api/fs/remove",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::REMOVE, req, res); });
+		Post("/api/fs/mkdir",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MKDIR, req, res); });
 		server.Get("/api/ping", [](const Request &, Response &res) { res.body = "pong"; });
 		server.Get("/api/dash-dir", [this](const Request &req, Response &res) { ServeDashDirectory(req, res); });
+		server.Get("/api/fs/cwd", [this](const Request &, Response &res) {
+			AddCorsHeaders(res);
+			res.set_content(FileSystem::GetWorkingDirectory(), "text/plain");
+		});
 		server.Get(".*", [this](const Request &req, Response &res) { ServeUi(req, res); });
 		server.Options(".*", [this](const Request &, Response &res) { AddCorsHeaders(res); });
 	}
@@ -108,6 +129,7 @@ public:
 		api_key = data.api_key;
 		enable_cors = data.enable_cors;
 		ui_proxy = data.ui_proxy;
+		loopback_only = IsLoopback(data.host) && !enable_cors && api_key.empty();
 
 		const auto host = data.host;
 		const auto port = data.port;
@@ -148,6 +170,38 @@ public:
 	}
 
 private:
+	void Post(const std::string &path, Server::Handler handler) {
+		server.Post(path, [this, handler](const Request &req, Response &res) {
+			if (!enable_cors && IsCrossSite(req)) {
+				RespondError(HttpErrorData {Forbidden_403, "Requests from other sites need enable_cors"}, res);
+				return;
+			}
+			handler(req, res);
+		});
+	}
+
+	static bool IsLoopback(const std::string &host) {
+		return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
+	}
+
+	//! The Host header without its port.
+	static std::string HostName(const std::string &host) {
+		const auto port_start = host.rfind(':');
+		const bool has_port = port_start != std::string::npos && host.back() != ']';
+		return has_port ? host.substr(0, port_start) : host;
+	}
+
+	//! Browsers send the page's origin along with every POST. Without CORS headers a page of another site cannot read
+	//! the response, but its request would still run.
+	static bool IsCrossSite(const Request &req) {
+		if (!req.has_header("Origin")) {
+			return false;
+		}
+		const auto origin = req.get_header_value("Origin");
+		const auto scheme_end = origin.find("://");
+		return scheme_end == std::string::npos || origin.substr(scheme_end + 3) != req.get_header_value("Host");
+	}
+
 	void ExecuteQuery(const Request &req, Response &res) {
 		AddCorsHeaders(res);
 		auto execution_request = ExecutionRequest::FromRequest(req, api_key);
@@ -177,6 +231,32 @@ private:
 
 		auto write_error = write_file_request->Execute(db, res);
 		RETURN_IF_ERROR_CB(write_error, ([&res](const HttpErrorData &error) { RespondError(error, res); }));
+	}
+
+	void RunFileOperation(const FileOperation operation, const Request &req, Response &res) const {
+		AddCorsHeaders(res);
+
+		auto request = FileOperationRequest::FromRequest(operation, req, api_key);
+		RETURN_IF_ERROR_CB(request, ([&res](const HttpErrorData &error) { RespondError(error, res); }));
+
+		auto db = db_instance.lock();
+		if (!db) {
+			RespondError(HttpErrorData {InternalServerError_500, "Database not available"}, res);
+			return;
+		}
+
+		auto operation_error = request->Execute(db, res);
+		RETURN_IF_ERROR_CB(operation_error, ([&res](const HttpErrorData &error) { RespondError(error, res); }));
+	}
+
+	// DNS rebinding: a website can point its own domain at this server, but its requests still name that domain.
+	bool RefuseForeignHost(const Request &req, Response &res) const {
+		if (!loopback_only || IsLoopback(HostName(req.get_header_value("Host")))) {
+			return false;
+		}
+		RespondError(HttpErrorData {Forbidden_403, "Requests for other host names need enable_cors or an api_key"},
+		             res);
+		return true;
 	}
 
 	void CancelAllQueries(const Request &req, Response &res) const {
@@ -248,6 +328,10 @@ private:
 
 	void ServerFromLocal(const Request &req, Response &res) const {
 		auto file = GetFile(req.path);
+		if (!file && StringUtil::StartsWith(req.path, "/projects")) {
+			// The UI routes these paths itself, so a reload or a bookmark needs its page.
+			file = GetFile("/");
+		}
 		if (!file) {
 			res.status = 404;
 			res.set_content("Not found", "text/plain");
@@ -309,6 +393,8 @@ private:
 	string api_key {};
 	Uri ui_proxy {};
 	bool enable_cors = false;
+	//! Refuse other host names: a site can point its own name at 127.0.0.1 (DNS rebinding) and pass IsCrossSite.
+	bool loopback_only = false;
 
 	std::thread server_thread;
 	weak_ptr<DatabaseInstance> db_instance;
