@@ -1,0 +1,70 @@
+# name: test/sql/http/cross_site.test
+# description: without enable_cors, POST requests of other sites are refused
+# group: [dash]
+
+require dash
+
+require json
+
+statement ok
+CALL stop_dash();
+
+statement ok
+CALL start_dash('127.0.0.1', 39012);
+
+query II
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39012/api/query',
+                                   body := '{"query": "CREATE TABLE cross_site AS SELECT 1", "format": "json"}',
+                                   content_type := 'text/plain',
+                                   headers := MAP {'Origin': 'https://example.com'});
+----
+403	<REGEX>:.*enable_cors.*
+
+# The statement did not run.
+statement error
+FROM cross_site;
+----
+does not exist
+
+foreach endpoint cancel write-file move-file remove-file make-directory
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/${endpoint}', body := '{}',
+                             headers := MAP {'Origin': 'https://example.com'});
+----
+403
+
+endloop
+
+# A sandboxed page, and another port of the same machine.
+foreach origin null http://127.0.0.1:39013
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Origin': '${origin}'});
+----
+403
+
+endloop
+
+# The bundled UI's own requests.
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Origin': 'http://127.0.0.1:39012'});
+----
+200
+
+statement ok
+CALL stop_dash();
+
+statement ok
+CALL start_dash('127.0.0.1', 39014, enable_cors := true);
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39014/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Origin': 'https://example.com'});
+----
+200
+
+statement ok
+CALL stop_dash();

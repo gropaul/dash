@@ -59,18 +59,22 @@ public:
 		// Statics are destroyed in reverse order: the allocator must outlive the TEMP tables of the session connection.
 		Allocator::DefaultAllocator();
 		server.new_task_queue = [] { return new LargeStackThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT); };
-		server.Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
-		server.Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
-		server.Post("/api/write-file", [this](const Request &req, Response &res) { WriteFile(req, res); });
-		server.Post("/api/move-file",
-		            [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MOVE, req, res); });
-		server.Post("/api/remove-file",
-		            [this](const Request &req, Response &res) { RunFileOperation(FileOperation::REMOVE, req, res); });
-		server.Post("/api/make-directory", [this](const Request &req, Response &res) {
+		Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
+		Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
+		Post("/api/write-file", [this](const Request &req, Response &res) { WriteFile(req, res); });
+		Post("/api/move-file",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MOVE, req, res); });
+		Post("/api/remove-file",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::REMOVE, req, res); });
+		Post("/api/make-directory", [this](const Request &req, Response &res) {
 			RunFileOperation(FileOperation::MAKE_DIRECTORY, req, res);
 		});
 		server.Get("/api/ping", [](const Request &, Response &res) { res.body = "pong"; });
 		server.Get("/api/dash-dir", [this](const Request &req, Response &res) { ServeDashDirectory(req, res); });
+		server.Get("/api/working-directory", [this](const Request &, Response &res) {
+			AddCorsHeaders(res);
+			res.set_content(FileSystem::GetWorkingDirectory(), "text/plain");
+		});
 		server.Get(".*", [this](const Request &req, Response &res) { ServeUi(req, res); });
 		server.Options(".*", [this](const Request &, Response &res) { AddCorsHeaders(res); });
 	}
@@ -161,6 +165,27 @@ public:
 	}
 
 private:
+	void Post(const std::string &path, Server::Handler handler) {
+		server.Post(path, [this, handler](const Request &req, Response &res) {
+			if (!enable_cors && IsCrossSite(req)) {
+				RespondError(HttpErrorData {Forbidden_403, "Requests from other sites need enable_cors"}, res);
+				return;
+			}
+			handler(req, res);
+		});
+	}
+
+	//! Browsers send the page's origin along with every POST. Without CORS headers a page of another site cannot read
+	//! the response, but its request would still run.
+	static bool IsCrossSite(const Request &req) {
+		if (!req.has_header("Origin")) {
+			return false;
+		}
+		const auto origin = req.get_header_value("Origin");
+		const auto scheme_end = origin.find("://");
+		return scheme_end == std::string::npos || origin.substr(scheme_end + 3) != req.get_header_value("Host");
+	}
+
 	void ExecuteQuery(const Request &req, Response &res) {
 		AddCorsHeaders(res);
 		auto execution_request = ExecutionRequest::FromRequest(req, api_key);
@@ -277,6 +302,10 @@ private:
 
 	void ServerFromLocal(const Request &req, Response &res) const {
 		auto file = GetFile(req.path);
+		if (!file && StringUtil::StartsWith(req.path, "/projects")) {
+			// The UI routes these paths itself, so a reload or a bookmark needs its page.
+			file = GetFile("/");
+		}
 		if (!file) {
 			res.status = 404;
 			res.set_content("Not found", "text/plain");
