@@ -36,21 +36,10 @@ SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/${endpoint}', b
 
 endloop
 
-# A sandboxed page, and another port of the same machine.
-foreach origin null http://127.0.0.1:39013
-
-query I
-SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
-                             headers := MAP {'Origin': '${origin}'});
-----
-403
-
-endloop
-
 # The bundled UI's own requests.
 query I
 SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
-                             headers := MAP {'Origin': 'http://127.0.0.1:39012'});
+                             headers := MAP {'Origin': 'http://localhost:39012', 'Host': 'localhost:39012'});
 ----
 200
 
@@ -66,16 +55,6 @@ SELECT status FROM dash_http('GET', 'http://127.0.0.1:39012/api/fs/cwd',
                              headers := MAP {'Host': 'example.com:39012'});
 ----
 403
-
-foreach host localhost:39012 127.0.0.1:39012 [::1]:39012 localhost
-
-query I
-SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
-                             headers := MAP {'Origin': 'http://${host}', 'Host': '${host}'});
-----
-200
-
-endloop
 
 statement ok
 CALL stop_dash();

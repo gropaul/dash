@@ -60,12 +60,7 @@ public:
 		Allocator::DefaultAllocator();
 		server.new_task_queue = [] { return new LargeStackThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT); };
 		server.set_pre_routing_handler([this](const Request &req, Response &res) {
-			if (!loopback_only || IsLoopback(HostName(req.get_header_value("Host")))) {
-				return Server::HandlerResponse::Unhandled;
-			}
-			RespondError(HttpErrorData {Forbidden_403, "Requests for other host names need enable_cors or an api_key"},
-			             res);
-			return Server::HandlerResponse::Handled;
+			return RefuseForeignHost(req, res) ? Server::HandlerResponse::Handled : Server::HandlerResponse::Unhandled;
 		});
 		Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
 		Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
@@ -252,6 +247,16 @@ private:
 
 		auto operation_error = request->Execute(db, res);
 		RETURN_IF_ERROR_CB(operation_error, ([&res](const HttpErrorData &error) { RespondError(error, res); }));
+	}
+
+	// DNS rebinding: a website can point its own domain at this server, but its requests still name that domain.
+	bool RefuseForeignHost(const Request &req, Response &res) const {
+		if (!loopback_only || IsLoopback(HostName(req.get_header_value("Host")))) {
+			return false;
+		}
+		RespondError(HttpErrorData {Forbidden_403, "Requests for other host names need enable_cors or an api_key"},
+		             res);
+		return true;
 	}
 
 	void CancelAllQueries(const Request &req, Response &res) const {

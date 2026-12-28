@@ -7,8 +7,8 @@
 
 #include <condition_variable>
 #include <functional>
-#include <list>
 #include <mutex>
+#include <queue>
 #include <vector>
 
 #ifndef _WIN32
@@ -17,27 +17,26 @@
 
 namespace duckdb {
 
-// httplib's ThreadPool runs requests on std::thread, whose stack (512 KB on macOS, 1 MB on Windows) overflows
-// when DuckDB plans a deep query. These workers get the 8 MB a Linux or macOS main thread has.
+// httplib's ThreadPool with 8 MB stacks. It uses std::thread, whose stack (512 KB on macOS, 1 MB on Windows) overflows
+// when DuckDB plans a deep query.
 class LargeStackThreadPool final : public duckdb_httplib_openssl::TaskQueue {
 public:
 	static constexpr size_t STACK_SIZE = 8 * 1024 * 1024;
 
-	explicit LargeStackThreadPool(size_t thread_count) {
-		for (size_t i = 0; i < thread_count; i++) {
-			threads.push_back(StartThread());
+	explicit LargeStackThreadPool(size_t thread_count) : threads(thread_count) {
+		for (auto &thread : threads) {
+			if (!Start(thread)) {
+				throw IOException("Could not start an HTTP worker thread");
+			}
 		}
 	}
 
-	bool enqueue(std::function<void()> fn) override {
+	bool enqueue(std::function<void()> job) override {
 		{
 			std::lock_guard<std::mutex> lock(mutex);
-			if (shutting_down) {
-				return false;
-			}
-			jobs.push_back(std::move(fn));
+			jobs.push(std::move(job));
 		}
-		cond.notify_one();
+		wake_up.notify_one();
 		return true;
 	}
 
@@ -46,27 +45,25 @@ public:
 			std::lock_guard<std::mutex> lock(mutex);
 			shutting_down = true;
 		}
-		cond.notify_all();
+		wake_up.notify_all();
 		for (auto &thread : threads) {
 			Join(thread);
 		}
-		threads.clear();
 	}
 
 private:
 	void Work() {
+		std::unique_lock<std::mutex> lock(mutex);
 		while (true) {
-			std::function<void()> fn;
-			{
-				std::unique_lock<std::mutex> lock(mutex);
-				cond.wait(lock, [this] { return shutting_down || !jobs.empty(); });
-				if (jobs.empty()) {
-					return;
-				}
-				fn = std::move(jobs.front());
-				jobs.pop_front();
+			wake_up.wait(lock, [this] { return shutting_down || !jobs.empty(); });
+			if (jobs.empty()) {
+				return;
 			}
-			fn();
+			auto job = std::move(jobs.front());
+			jobs.pop();
+			lock.unlock();
+			job();
+			lock.lock();
 		}
 	}
 
@@ -78,12 +75,9 @@ private:
 		return 0;
 	}
 
-	thread_t StartThread() {
-		auto thread = CreateThread(nullptr, STACK_SIZE, Run, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
-		if (!thread) {
-			throw IOException("Could not start an HTTP worker thread");
-		}
-		return thread;
+	bool Start(thread_t &thread) {
+		thread = CreateThread(nullptr, STACK_SIZE, Run, this, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+		return thread != nullptr;
 	}
 
 	static void Join(thread_t thread) {
@@ -98,17 +92,13 @@ private:
 		return nullptr;
 	}
 
-	thread_t StartThread() {
-		pthread_attr_t attr;
-		pthread_attr_init(&attr);
-		pthread_attr_setstacksize(&attr, STACK_SIZE);
-		thread_t thread;
-		auto rc = pthread_create(&thread, &attr, Run, this);
-		pthread_attr_destroy(&attr);
-		if (rc != 0) {
-			throw IOException("Could not start an HTTP worker thread");
-		}
-		return thread;
+	bool Start(thread_t &thread) {
+		pthread_attr_t attributes;
+		pthread_attr_init(&attributes);
+		pthread_attr_setstacksize(&attributes, STACK_SIZE);
+		auto error = pthread_create(&thread, &attributes, Run, this);
+		pthread_attr_destroy(&attributes);
+		return error == 0;
 	}
 
 	static void Join(thread_t thread) {
@@ -117,10 +107,10 @@ private:
 #endif
 
 	std::vector<thread_t> threads;
-	std::list<std::function<void()>> jobs;
+	std::queue<std::function<void()>> jobs;
 	bool shutting_down = false;
 	std::mutex mutex;
-	std::condition_variable cond;
+	std::condition_variable wake_up;
 };
 
 } // namespace duckdb
