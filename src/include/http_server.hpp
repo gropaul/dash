@@ -69,17 +69,18 @@ public:
 		});
 		Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
 		Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
-		Post("/api/write-file", [this](const Request &req, Response &res) { WriteFile(req, res); });
-		Post("/api/move-file",
+		Post("/api/fs/read",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::READ, req, res); });
+		Post("/api/fs/write", [this](const Request &req, Response &res) { WriteFile(req, res); });
+		Post("/api/fs/move",
 		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MOVE, req, res); });
-		Post("/api/remove-file",
+		Post("/api/fs/remove",
 		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::REMOVE, req, res); });
-		Post("/api/make-directory", [this](const Request &req, Response &res) {
-			RunFileOperation(FileOperation::MAKE_DIRECTORY, req, res);
-		});
+		Post("/api/fs/mkdir",
+		     [this](const Request &req, Response &res) { RunFileOperation(FileOperation::MKDIR, req, res); });
 		server.Get("/api/ping", [](const Request &, Response &res) { res.body = "pong"; });
 		server.Get("/api/dash-dir", [this](const Request &req, Response &res) { ServeDashDirectory(req, res); });
-		server.Get("/api/working-directory", [this](const Request &, Response &res) {
+		server.Get("/api/fs/cwd", [this](const Request &, Response &res) {
 			AddCorsHeaders(res);
 			res.set_content(FileSystem::GetWorkingDirectory(), "text/plain");
 		});

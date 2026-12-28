@@ -40,9 +40,9 @@ SELECT status FROM dash_http('POST', 'http://127.0.0.1:39003/api/query',
 ----
 200
 
-# write-file is behind the same guard.
+# fs/write is behind the same guard.
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39003/api/write-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39003/api/fs/write',
                                    body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/unauthorized.txt", "content": "x"}');
 ----
 401	{"exception_type":"HTTP","exception_message":"Missing 'X-Api-Key' header"}

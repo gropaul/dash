@@ -26,7 +26,7 @@ FROM cross_site;
 ----
 does not exist
 
-foreach endpoint cancel write-file move-file remove-file make-directory
+foreach endpoint cancel fs/read fs/write fs/move fs/remove fs/mkdir
 
 query I
 SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/${endpoint}', body := '{}',
@@ -62,7 +62,7 @@ SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body :=
 403
 
 query I
-SELECT status FROM dash_http('GET', 'http://127.0.0.1:39012/api/working-directory',
+SELECT status FROM dash_http('GET', 'http://127.0.0.1:39012/api/fs/cwd',
                              headers := MAP {'Host': 'example.com:39012'});
 ----
 403

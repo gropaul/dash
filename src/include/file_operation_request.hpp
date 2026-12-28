@@ -22,13 +22,14 @@ namespace duckdb {
 using namespace duckdb_httplib_openssl; // NOLINT(*-build-using-namespace)
 using namespace duckdb_yyjson;          // NOLINT(*-build-using-namespace)
 
-enum class FileOperation : uint8_t { MOVE, REMOVE, MAKE_DIRECTORY };
+enum class FileOperation : uint8_t { READ, MOVE, REMOVE, MKDIR };
 
-//! The file operations next to POST /api/write-file, for clients that keep files on the server:
-//! - /api/move-file {"from", "to"}: a file or a directory; the target's parent directories are created, an existing
+//! The file operations next to POST /api/fs/write, for clients that keep files on the server:
+//! - /api/fs/read {"path"}: responds with the bytes of the file.
+//! - /api/fs/move {"from", "to"}: a file or a directory; the target's parent directories are created, an existing
 //!   target is an error.
-//! - /api/remove-file {"path"}: a file, or a directory with its contents; a missing path is not an error.
-//! - /api/make-directory {"path"}: with its parent directories; an existing one is not an error.
+//! - /api/fs/remove {"path"}: a file, or a directory with its contents; a missing path is not an error.
+//! - /api/fs/mkdir {"path"}: with its parent directories; an existing one is not an error.
 struct FileOperationRequest {
 	const FileOperation operation;
 	const std::string path {};
@@ -46,6 +47,13 @@ struct FileOperationRequest {
 		bool changed = true;
 		try {
 			switch (operation) {
+			case FileOperation::READ:
+				if (!fs.FileExists(source_path)) {
+					return HttpErrorData {NotFound_404, "No such file: " + source_path};
+				}
+				res.status = 200;
+				res.set_content(ReadBytes(fs, source_path), "application/octet-stream");
+				return nullptr;
 			case FileOperation::MOVE: {
 				const auto target_path = fs.ExpandPath(target);
 				if (!fs.FileExists(source_path) && !fs.DirectoryExists(source_path)) {
@@ -71,7 +79,7 @@ struct FileOperationRequest {
 					changed = fs.TryRemoveFile(source_path);
 				}
 				break;
-			case FileOperation::MAKE_DIRECTORY:
+			case FileOperation::MKDIR:
 				changed = !fs.DirectoryExists(source_path);
 				if (changed) {
 					fs.CreateDirectoriesRecursive(source_path);
@@ -95,6 +103,21 @@ struct FileOperationRequest {
 private:
 	static std::filesystem::path LocalPath(const std::string &utf8_path) {
 		return std::filesystem::u8path(utf8_path);
+	}
+
+	static std::string ReadBytes(FileSystem &fs, const std::string &path) {
+		auto handle = fs.OpenFile(path, FileFlags::FILE_FLAGS_READ);
+		std::string bytes(handle->GetFileSize(), '\0');
+		idx_t bytes_read = 0;
+		while (bytes_read < bytes.size()) {
+			const auto count = handle->Read(&bytes[bytes_read], bytes.size() - bytes_read);
+			if (count <= 0) {
+				break;
+			}
+			bytes_read += count;
+		}
+		bytes.resize(bytes_read);
+		return bytes;
 	}
 
 	Result<std::nullptr_t> Respond(const std::string &source_path, const bool changed, Response &res) const {

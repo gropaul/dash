@@ -1,5 +1,5 @@
 # name: test/sql/http/file_operations.test
-# description: POST /api/move-file, /api/remove-file and /api/make-directory
+# description: POST /api/fs/read, /api/fs/move, /api/fs/remove and /api/fs/mkdir
 # group: [dash]
 
 require dash
@@ -11,14 +11,26 @@ statement ok
 CALL start_dash('127.0.0.1', 39007);
 
 query I
-SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/write-file',
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/write',
                              body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/a.md", "content": "alpha"}');
 ----
 200
 
+query II
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/read',
+                                   body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/a.md"}');
+----
+200	alpha
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/read',
+                             body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/missing.md"}');
+----
+404
+
 # A move creates the target's parent directories.
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/move',
                                    body := '{"from": "' || replace('__TEST_DIR__', '\', '/') || '/ops/a.md", "to": "' || replace('__TEST_DIR__', '\', '/') || '/ops/sub/b.md"}');
 ----
 200	<REGEX>:\{"path":".*a\.md","changed":true\}
@@ -30,7 +42,7 @@ alpha
 
 # A directory moves with its contents.
 query I
-SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/move',
                              body := '{"from": "' || replace('__TEST_DIR__', '\', '/') || '/ops/sub", "to": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved"}');
 ----
 200
@@ -41,25 +53,25 @@ SELECT content FROM read_text('__TEST_DIR__/ops/moved/b.md');
 alpha
 
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/move',
                                    body := '{"from": "' || replace('__TEST_DIR__', '\', '/') || '/ops/missing.md", "to": "' || replace('__TEST_DIR__', '\', '/') || '/ops/x.md"}');
 ----
 404	<REGEX>:.*No such file or directory.*
 
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/move',
                                    body := '{"from": "x"}');
 ----
 400	{"exception_type":"HTTP","exception_message":"Expected 'to' field as string"}
 
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/make-directory',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/mkdir',
                                    body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/empty/deeper"}');
 ----
 200	<REGEX>:\{"path":".*deeper","changed":true\}
 
 query I
-SELECT body FROM dash_http('POST', 'http://127.0.0.1:39007/api/make-directory',
+SELECT body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/mkdir',
                            body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/empty/deeper"}');
 ----
 <REGEX>:.*"changed":false\}
@@ -69,7 +81,7 @@ statement ok
 COPY (SELECT 'kept') TO '__TEST_DIR__/ops/moved/kept.csv' (HEADER false);
 
 query I
-SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/move',
                              body := '{"from": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved/b.md", "to": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved/kept.csv"}');
 ----
 409
@@ -81,7 +93,7 @@ alpha
 
 # A directory is removed with its contents; a missing path is no error.
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/remove-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/remove',
                                    body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved"}');
 ----
 200	<REGEX>:.*"changed":true\}
@@ -92,13 +104,13 @@ SELECT count(*) FROM glob('__TEST_DIR__/ops/moved/*');
 0
 
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/remove-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/remove',
                                    body := '{"path": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved"}');
 ----
 200	<REGEX>:.*"changed":false\}
 
 query II
-SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/remove-file',
+SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/fs/remove',
                                    body := '{"path": ""}');
 ----
 400	{"exception_type":"HTTP","exception_message":"'path' is empty"}
