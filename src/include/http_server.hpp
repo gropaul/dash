@@ -59,6 +59,14 @@ public:
 		// Statics are destroyed in reverse order: the allocator must outlive the TEMP tables of the session connection.
 		Allocator::DefaultAllocator();
 		server.new_task_queue = [] { return new LargeStackThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT); };
+		server.set_pre_routing_handler([this](const Request &req, Response &res) {
+			if (!loopback_only || IsLoopback(HostName(req.get_header_value("Host")))) {
+				return Server::HandlerResponse::Unhandled;
+			}
+			RespondError(HttpErrorData {Forbidden_403, "Requests for other host names need enable_cors or an api_key"},
+			             res);
+			return Server::HandlerResponse::Handled;
+		});
 		Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
 		Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
 		Post("/api/write-file", [this](const Request &req, Response &res) { WriteFile(req, res); });
@@ -125,6 +133,7 @@ public:
 		api_key = data.api_key;
 		enable_cors = data.enable_cors;
 		ui_proxy = data.ui_proxy;
+		loopback_only = IsLoopback(data.host) && !enable_cors && api_key.empty();
 
 		const auto host = data.host;
 		const auto port = data.port;
@@ -173,6 +182,17 @@ private:
 			}
 			handler(req, res);
 		});
+	}
+
+	static bool IsLoopback(const std::string &host) {
+		return host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]";
+	}
+
+	//! The Host header without its port.
+	static std::string HostName(const std::string &host) {
+		const auto port_start = host.rfind(':');
+		const bool has_port = port_start != std::string::npos && host.back() != ']';
+		return has_port ? host.substr(0, port_start) : host;
 	}
 
 	//! Browsers send the page's origin along with every POST. Without CORS headers a page of another site cannot read
@@ -367,6 +387,8 @@ private:
 	string api_key {};
 	Uri ui_proxy {};
 	bool enable_cors = false;
+	//! Refuse other host names: a site can point its own name at 127.0.0.1 (DNS rebinding) and pass IsCrossSite.
+	bool loopback_only = false;
 
 	std::thread server_thread;
 	weak_ptr<DatabaseInstance> db_instance;

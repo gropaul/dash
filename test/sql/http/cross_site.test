@@ -54,6 +54,29 @@ SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body :=
 ----
 200
 
+# A site whose own name points at this machine (DNS rebinding).
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Origin': 'http://example.com:39012', 'Host': 'example.com:39012'});
+----
+403
+
+query I
+SELECT status FROM dash_http('GET', 'http://127.0.0.1:39012/api/working-directory',
+                             headers := MAP {'Host': 'example.com:39012'});
+----
+403
+
+foreach host localhost:39012 127.0.0.1:39012 [::1]:39012 localhost
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39012/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Origin': 'http://${host}', 'Host': '${host}'});
+----
+200
+
+endloop
+
 statement ok
 CALL stop_dash();
 
@@ -63,6 +86,19 @@ CALL start_dash('127.0.0.1', 39014, enable_cors := true);
 query I
 SELECT status FROM dash_http('POST', 'http://127.0.0.1:39014/api/query', body := '{"query": "SELECT 1", "format": "json"}',
                              headers := MAP {'Origin': 'https://example.com'});
+----
+200
+
+statement ok
+CALL stop_dash();
+
+# With an API key, a proxy may forward its own name.
+statement ok
+CALL start_dash('127.0.0.1', 39015, api_key := 'secret');
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39015/api/query', body := '{"query": "SELECT 1", "format": "json"}',
+                             headers := MAP {'Host': 'example.com', 'X-Api-Key': 'secret'});
 ----
 200
 
