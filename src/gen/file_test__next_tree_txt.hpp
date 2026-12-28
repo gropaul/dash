@@ -4,8 +4,8 @@
 namespace duckdb {
 const File FILE_TEST__NEXT_TREE_TXT = {
      // Content
-     "OkhMWyIvX25leHQvc3RhdGljL2Nzcy81ZjcxOGVjNjRiNDRiMmJjLmNzcyIsInN0eWxlIl0KOkhMWyIvX25leHQvc3RhdGljL2Nzcy85NmY1NTI5YjEyMzRkODYyLmNzcyIsInN0eWxlIl0KMDp7InRyZWUiOnsibmFtZSI6IiIsInBhcmFtIjpudWxsLCJwcmVmZXRjaEhpbnRzIjoxNiwic2xvdHMiOnsiY2hpbGRyZW4iOnsibmFtZSI6InRlc3QiLCJwYXJhbSI6bnVsbCwicHJlZmV0Y2hIaW50cyI6MCwic2xvdHMiOnsiY2hpbGRyZW4iOnsibmFtZSI6Il9fUEFHRV9fIiwicGFyYW0iOm51bGwsInByZWZldGNoSGludHMiOjAsInNsb3RzIjpudWxsfX19fX0sInN0YWxlVGltZSI6MzAwLCJidWlsZElkIjoiMUVnUldvWmxSQkRtRHdTMEFLMEVJIn0K",    //
-     488, //
+     "OkhMWyIvX25leHQvc3RhdGljL21lZGlhLzczMjNiOWQwODczMDZhZGItcy5wLndvZmYyIiwiZm9udCIseyJjcm9zc09yaWdpbiI6IiIsInR5cGUiOiJmb250L3dvZmYyIn1dCjpITFsiL19uZXh0L3N0YXRpYy9jc3MvYjNhNzU1NDAyMmNkNGUzNi5jc3MiLCJzdHlsZSJdCjpITFsiL19uZXh0L3N0YXRpYy9jc3MvMjJkN2ZkMTkzOWJhMzlmMC5jc3MiLCJzdHlsZSJdCjpITFsiL19uZXh0L3N0YXRpYy9jc3MvNWQ2OTI0ZTI4NmEwNjY3NS5jc3MiLCJzdHlsZSJdCjI6W1siY2hpbGRyZW4iLHsicyI6Il9fUEFHRV9fIiwiaCI6MTYwfV1dCjE6W1siY2hpbGRyZW4iLHsicyI6InRlc3QiLCJoIjo5NiwiYyI6IiRRMiJ9XV0KMDp7ImIiOiIzRXB1ZVZqT3RMNFFHdXNyTlJuZVEiLCJ0Ijp7InQiOnsicyI6IiIsImgiOjgwLCJjIjoiJFExIn19fQo=",    //
+     560, //
      "text/plain", //
      "/test/__next._tree.txt/", //
      
