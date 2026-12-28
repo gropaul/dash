@@ -11,6 +11,8 @@
 
 #define CPPHTTPLIB_OPENSSL_SUPPORT
 #include "httplib.hpp"
+// httplib pulls in windows.h, whose macros rename FileSystem::MoveFile and RemoveDirectory
+#include "duckdb/common/windows_undefs.hpp"
 
 #include <cstdlib>
 #include <string>
