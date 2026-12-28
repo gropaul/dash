@@ -64,6 +64,21 @@ SELECT body FROM dash_http('POST', 'http://127.0.0.1:39007/api/make-directory',
 ----
 <REGEX>:.*"changed":false\}
 
+# A move does not replace another file.
+statement ok
+COPY (SELECT 'kept') TO '__TEST_DIR__/ops/moved/kept.csv' (HEADER false);
+
+query I
+SELECT status FROM dash_http('POST', 'http://127.0.0.1:39007/api/move-file',
+                             body := '{"from": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved/b.md", "to": "' || replace('__TEST_DIR__', '\', '/') || '/ops/moved/kept.csv"}');
+----
+409
+
+query I
+SELECT content FROM read_text('__TEST_DIR__/ops/moved/b.md');
+----
+alpha
+
 # A directory is removed with its contents; a missing path is no error.
 query II
 SELECT status, body FROM dash_http('POST', 'http://127.0.0.1:39007/api/remove-file',

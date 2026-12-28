@@ -15,6 +15,7 @@
 #include "duckdb/common/windows_undefs.hpp"
 
 #include <cstdlib>
+#include <filesystem>
 #include <string>
 
 namespace duckdb {
@@ -24,7 +25,8 @@ using namespace duckdb_yyjson;          // NOLINT(*-build-using-namespace)
 enum class FileOperation : uint8_t { MOVE, REMOVE, MAKE_DIRECTORY };
 
 //! The file operations next to POST /api/write-file, for clients that keep files on the server:
-//! - /api/move-file {"from", "to"}: a file or a directory; the target's parent directories are created.
+//! - /api/move-file {"from", "to"}: a file or a directory; the target's parent directories are created, an existing
+//!   target is an error.
 //! - /api/remove-file {"path"}: a file, or a directory with its contents; a missing path is not an error.
 //! - /api/make-directory {"path"}: with its parent directories; an existing one is not an error.
 struct FileOperationRequest {
@@ -49,6 +51,11 @@ struct FileOperationRequest {
 				if (!fs.FileExists(source_path) && !fs.DirectoryExists(source_path)) {
 					return HttpErrorData {NotFound_404, "No such file or directory: " + source_path};
 				}
+				// Changing only the case of a name finds the source itself on a case-insensitive file system
+				if ((fs.FileExists(target_path) || fs.DirectoryExists(target_path)) &&
+				    !std::filesystem::equivalent(LocalPath(source_path), LocalPath(target_path))) {
+					return HttpErrorData {Conflict_409, "File already exists: " + target_path};
+				}
 				const auto parent_directory = ParentDirectory(target_path);
 				if (!parent_directory.empty() && !fs.DirectoryExists(parent_directory)) {
 					fs.CreateDirectoriesRecursive(parent_directory);
@@ -58,7 +65,8 @@ struct FileOperationRequest {
 			}
 			case FileOperation::REMOVE:
 				if (fs.DirectoryExists(source_path)) {
-					fs.RemoveDirectory(source_path);
+					// FileSystem::RemoveDirectory deletes what symlinks point to, and hides failures
+					std::filesystem::remove_all(LocalPath(source_path));
 				} else {
 					changed = fs.TryRemoveFile(source_path);
 				}
@@ -85,6 +93,10 @@ struct FileOperationRequest {
 	}
 
 private:
+	static std::filesystem::path LocalPath(const std::string &utf8_path) {
+		return std::filesystem::u8path(utf8_path);
+	}
+
 	Result<std::nullptr_t> Respond(const std::string &source_path, const bool changed, Response &res) const {
 		yyjson_mut_doc *doc = yyjson_mut_doc_new(nullptr);
 		if (!doc) {

@@ -253,6 +253,40 @@ EXPLAIN SELECT * FROM query_result('CREATE TABLE IF NOT EXISTS qr_extra.main.w (
 ----
 physical_plan	<REGEX>:.*QUERY_RESULT.*
 
+# A schema selected without its database
+statement ok
+CREATE SCHEMA bare;
+
+statement ok
+CREATE TABLE bare.b AS SELECT 5 AS x;
+
+statement ok
+USE bare;
+
+query I
+FROM query_result('SELECT 1; SELECT x FROM b');
+----
+5
+
+statement ok
+USE memory.main;
+
+query I
+FROM query_result('USE bare; SELECT x FROM b');
+----
+5
+
+query I
+SELECT current_schema();
+----
+bare
+
+statement ok
+USE memory.main;
+
+statement ok
+DROP SCHEMA bare CASCADE;
+
 statement ok
 DETACH qr_extra;
 

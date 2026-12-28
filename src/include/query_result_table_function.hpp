@@ -2,6 +2,7 @@
 
 #include "dash_extension.hpp"
 #include "duckdb.hpp"
+#include "duckdb/main/database_manager.hpp"
 #include "duckdb/catalog/catalog_search_path.hpp"
 #include "duckdb/common/exception.hpp"
 #include "duckdb/main/client_data.hpp"
@@ -54,7 +55,19 @@ static bool PrecedingStatementsAreReadOnly(const vector<unique_ptr<SQLStatement>
 // Give `target` the session state of `source`: settings, variables and search path.
 static void CopySessionState(ClientContext &source, ClientContext &target) {
 	target.config = source.config;
-	const auto &set_paths = ClientData::Get(source).catalog_search_path->GetSetPaths();
+	auto set_paths = ClientData::Get(source).catalog_search_path->GetSetPaths();
+	// `USE schema` leaves the catalog empty, which SET_DIRECTLY rejects
+	for (auto &path : set_paths) {
+#if DUCKDB_CURRENT_VERSION >= DUCKDB_VERSION_ENCODE(2, 0, 0)
+		if (path.GetCatalog().empty()) {
+			path.SetCatalog(DatabaseManager::GetDefaultDatabase(source));
+		}
+#else
+		if (path.catalog.empty()) {
+			path.catalog = DatabaseManager::GetDefaultDatabase(source);
+		}
+#endif
+	}
 	auto &target_path = *ClientData::Get(target).catalog_search_path;
 	if (set_paths.empty()) {
 		target_path.Reset();
