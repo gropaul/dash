@@ -1,6 +1,7 @@
 #pragma once
 
 #include "duckdb/main/client_context.hpp"
+#include "duckdb/common/allocator.hpp"
 #include "duckdb/main/connection_manager.hpp"
 #include "duckdb/main/connection.hpp"
 #include "execution_request.hpp"
@@ -55,6 +56,8 @@ static void openURL(const std::string& url) {
 class DashHttpServer {
 public:
 	DashHttpServer() {
+		// Statics are destroyed in reverse order: the allocator must outlive the TEMP tables of the session connection.
+		Allocator::DefaultAllocator();
 		server.new_task_queue = [] { return new LargeStackThreadPool(CPPHTTPLIB_THREAD_POOL_COUNT); };
 		server.Post("/api/query", [this](const Request &req, Response &res) { ExecuteQuery(req, res); });
 		server.Post("/api/cancel", [this](const Request &req, Response &res) { CancelAllQueries(req, res); });
